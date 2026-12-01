@@ -7620,7 +7620,6 @@ const MP = {
   },
   remoteShot(r, s) {
     if (!r.seen) return;
-    r.shotT = TIME;
     const m = survivorMuzzle(r, [0, 0, 0]), d = Math.hypot(m[0] - CAM.pos[0], m[1] - CAM.pos[1], m[2] - CAM.pos[2]);
     if (d < 150) { FX.tracer(m[0], m[1], m[2], s[0], s[1], s[2], [0.75, 1, 0.97, 0.5], 0.016, 700); FX.light(m[0], m[1], m[2], 6, [4.5, 3.4, 1.8], 0.05); }
     AU.shot(s[3] === 1 ? 'rpistol' : 'rifle', m, d);
@@ -7918,18 +7917,51 @@ const MAPS = [{ id: 'azure', name: 'Azure Cove' }];
 const DUEL_GOAL = 12;
 const SND = { rounds: 5, win: 3, roundT: 50, bombT: 20, count: 5, endT: 4.5, plantT: 5, siteR: 2.8, defuseR: 1.9, blast: 11 };
 const COUNT_T = 5;
-const SITES = [{ n: 'A', x: 34, z: 12 }, { n: 'B', x: -34, z: 12 }];
+// this round's two bomb sites (they move every round: see sndPlan)
+const SITES = [{ n: 'A', x: 34, z: 12, name: 'East lawn' }, { n: 'B', x: -34, z: 12, name: 'West lawn' }];
+// where a site can be: open, flat ground all over the island (inside the hotel too)
+const SITE_POOL = [['East lawn', 34, 12], ['West lawn', -34, 12], ['Service yard', 46, -28], ['Hotel lobby', 6, -30], ['North beach west', -30, -47],
+  ['North beach east', 28, -45], ['Spa', -35, 30], ['Fountain garden', -12, 24], ['South beach west', -32, 42], ['South beach east', 34, 42],
+  ['Garden villas', -52, -13], ['East beach', 62, 0], ['Pool deck', -18.5, 2], ['Hotel bar', -18, -32], ['Restaurant', 18, -32], ['Jetty', 12, 38],
+  ['Beach bar', 41, -4], ['North villas', -58, -30]];
+// where a round can start someone, round the island's edge and in between
+const SND_STARTS = [[0, 40], [-26, -46], [26, -46], [44, -26], [-50, -12], [20, 28], [-20, 28], [52, 22], [-52, 24], [0, -48], [64, -8], [-66, 2],
+  [40, 44], [-42, 44], [-48, -40], [-16, -24], [16, -24], [-28, -6], [28, -6], [-30, 34], [30, 30], [60, 14], [-60, -24], [-14, -46], [14, -46],
+  [-64, 16], [24, 48], [-24, 48]];
+const SITE_GAP = 45, START_GAP = 80;
+// the host plans a round: two sites well apart (neither one used last round), then the two starts: at least 80 m apart, the attacker
+// well away from both sites, the defender nearer them (but not on one), and neither in the other's sight
+function sndPlan(prev) {
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), at = (i) => [SITE_POOL[i][1], SITE_POOL[i][2]], pairs = [];
+  for (let i = 0; i < SITE_POOL.length; i++) for (let j = i + 1; j < SITE_POOL.length; j++) {
+    if (prev && (prev.includes(i) || prev.includes(j))) continue;
+    if (dist(at(i), at(j)) >= SITE_GAP) pairs.push(Math.random() < 0.5 ? [i, j] : [j, i]);
+  }
+  const st = pairs.length ? pairs[Math.floor(Math.random() * pairs.length)] : [0, 1], A = at(st[0]), B = at(st[1]);
+  const near = (p) => Math.min(dist(p, A), dist(p, B)), los = (p, q) => losClear(p[0], navGround(p[0], p[1]) + 1.6, p[1], q[0], navGround(q[0], q[1]) + 1.6, q[1], F_SIGHT);
+  // any pair that keeps the rules, picked at random so the starts change too; the rules loosen only if nothing fits
+  for (const [gapMin, strict] of [[START_GAP, true], [START_GAP, false], [60, false]]) {
+    const ok = [];
+    for (let a = 0; a < SND_STARTS.length; a++) for (let d = 0; d < SND_STARTS.length; d++) {
+      if (a === d) continue;
+      const sa = SND_STARTS[a], sd = SND_STARTS[d], da = near(sa), dd = near(sd);
+      if (dist(sa, sd) >= gapMin && da >= 35 && dd >= 10 && (!strict || dd <= da - 10)) ok.push([a, d]);
+    }
+    if (!ok.length) continue;
+    for (let i = ok.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)), t = ok[i]; ok[i] = ok[j]; ok[j] = t; }
+    for (const c of ok.slice(0, 40)) if (!los(SND_STARTS[c[0]], SND_STARTS[c[1]])) return { st, sp: c };
+    return { st, sp: ok[0] };
+  }
+  return { st, sp: [1, 0] };
+}
 const LOBBY_SP = [[0, -14.2], [2.4, -14.2], [-2.4, -14.2]];
 // the first two are the duel's starts (out of each other's sight); all of them are respawn spots
 const DUEL_SP = [[-20, -24], [0, 40], [34, 12], [-34, 12], [20, -24], [44, -26], [-50, -12], [20, 28], [-20, 28], [26, -46], [-26, -46], [52, 22], [-52, 24]];
-// the attacker starts on the hotel plaza (west in odd rounds, east in even ones), the defender on the south beach
-const SND_SP = { atk: [[-20, -24], [20, -24]], def: [[-1.6, 40], [1.6, 40]] };
 const PVP_DMG = { rifle: [25, 50, 18], pistol: [34, 70, 25], knife: [55, 100, 40], throw: [100, 100, 70], bulldozer: [50, 50, 50] };
 const r3 = (v) => Math.round(v * 1000) / 1000;
-const faceMid = (x, z) => Math.atan2(x, z - 8); // look toward the middle of the island
-// the way to face from a spot: open ground, toward the middle
-function openYaw(x, z) {
-  const y = navGround(x, z) + 1.5, mid = faceMid(x, z); let best = mid, bs = -1e9;
+// the way to face from a spot: open ground, toward a point (the middle of the island unless told otherwise)
+function openYaw(x, z, tx = 0, tz = 8) {
+  const y = navGround(x, z) + 1.5, mid = Math.atan2(x - tx, z - tz); let best = mid, bs = -1e9;
   for (let i = 0; i < 24; i++) {
     const yaw = i / 24 * TAU, t = Math.min(rayBoxes(x, y, z, -Math.sin(yaw), 0, -Math.cos(yaw), 40, F_SOLID), 40), sc = Math.min(t, 30) + Math.cos(yaw - mid) * 12;
     if (sc > bs) { bs = sc; best = yaw; }
@@ -7941,8 +7973,8 @@ const AUTOSTART = QS.get('autostart') === '1'; // test hook: the host starts as 
 
 const MATCH = {
   mode: 'solo', map: 'azure', phase: 'solo', v: 0,
-  countAt: 0, liveAt: 0, overAt: 0, pids: [], kills: {}, round: 0, wins: {}, atk: 0, rp: '', rEnd: 0, rWin: 0, rWhy: '', roundAt: 0, bomb: null, o: null,
-  res: null, my: { kills: 0, deaths: 0, heads: 0, plants: 0, defuses: 0 }, respawnAt: -1, lastN: -1, beepT: 0, allDeadT: 0, killedBy: 0, seenFoeT: -99,
+  countAt: 0, liveAt: 0, overAt: 0, pids: [], kills: {}, round: 0, wins: {}, atk: 0, rp: '', rEnd: 0, rWin: 0, rWhy: '', roundAt: 0, bomb: null, o: null, st: null, sp: null,
+  res: null, my: { kills: 0, deaths: 0, heads: 0, plants: 0, defuses: 0 }, respawnAt: -1, lastN: -1, beepT: 0, allDeadT: 0, killedBy: 0,
   M() { return MODES[this.mode] || MODES.solo; },
   isPvp() { return this.M().pvp; },
   inRoom() { return this.M().mp && NET.on; },
@@ -7951,6 +7983,8 @@ const MATCH = {
   frozen() { return (this.inRoom() && (this.phase === 'count' || this.phase === 'over')) || PLANT.on; },
   canJump() { return !PLANT.on && this.phase !== 'over'; },
   zombiesOn() { const M = this.M(); return M.zombies && (!M.mp || this.phase === 'live'); },
+  // a Duel or Search and Destroy match under way (countdown included): the opponent is never marked anywhere
+  hidesFoe() { return this.isPvp() && this.inRoom() && this.phase !== 'warm'; },
   pvpLive() { return this.M().pvp && this.inRoom() && this.phase === 'live' && (this.mode !== 'snd' || this.rp === 'live' || this.rp === 'planted'); },
   foe() { for (const r of MP.remotes.values()) return r; return null; },
   foeId() { const f = this.pids.find(id => id !== NET.id); if (f) return f; const r = this.foe(); return r ? r.id : 0; },
@@ -7962,7 +7996,7 @@ const MATCH = {
   setMode(m) { this.mode = MODES[m] ? m : 'solo'; },
   // a fresh game: solo, or just in through a room's door
   begin(opts) {
-    this.v = 0; this.pids = []; this.kills = {}; this.wins = {}; this.round = 0; this.atk = 0; this.rp = ''; this.bomb = null; this.o = null; this.res = null;
+    this.v = 0; this.pids = []; this.kills = {}; this.wins = {}; this.round = 0; this.atk = 0; this.rp = ''; this.bomb = null; this.o = null; this.res = null; this.st = null; this.sp = null; this.syncSites();
     this.respawnAt = -1; this.lastN = -1; this.allDeadT = 0; this.killedBy = 0; this.resetMy(); PLANT.reset();
     if (!this.M().mp) { this.phase = 'solo'; return; }
     if (this.isPvp()) { survSet(0); survSet(1); survSet(NET.slot, true); } // the red (and your blue) outfits, built now rather than mid-fight
@@ -7989,7 +8023,7 @@ const MATCH = {
   pack() {
     const b = this.bomb;
     return { ph: this.phase, v: this.v, ca: r3(this.countAt), la: r3(this.liveAt), oa: r3(this.overAt), p: this.pids, k: this.pids.map(id => this.kills[id] || 0), w: this.pids.map(id => this.wins[id] || 0),
-      r: this.round, a: this.atk, rp: this.rp, re: r3(this.rEnd), rw: this.rWin, ry: this.rWhy, ra: r3(this.roundAt), b: b ? [b.s, r2(b.x), r2(b.y), r2(b.z), r3(b.at)] : 0, o: this.o };
+      r: this.round, a: this.atk, rp: this.rp, re: r3(this.rEnd), rw: this.rWin, ry: this.rWhy, ra: r3(this.roundAt), b: b ? [b.s, r2(b.x), r2(b.y), r2(b.z), r3(b.at)] : 0, o: this.o, st: this.st, sp: this.sp };
   },
   apply(m, force) {
     if (!m || typeof m.v !== 'number' || (!force && m.v <= this.v)) return;
@@ -8000,11 +8034,23 @@ const MATCH = {
     this.round = m.r | 0; this.atk = m.a || 0; this.rp = m.rp || ''; this.rEnd = m.re || 0; this.rWin = m.rw || 0; this.rWhy = m.ry || ''; this.roundAt = m.ra || 0;
     this.bomb = Array.isArray(m.b) ? { s: m.b[0], x: m.b[1], y: m.b[2], z: m.b[3], at: m.b[4] } : null;
     this.o = m.o || null;
+    this.st = Array.isArray(m.st) ? m.st : null; this.sp = Array.isArray(m.sp) ? m.sp : null; this.syncSites();
     if (!force) this.react(prev);
   },
   snap() { return { phase: this.phase, rp: this.rp, round: this.round, bomb: this.bomb, rWhy: this.rWhy }; },
   // host: change the state, tell everyone, react here too
-  set(ch) { const prev = this.snap(); Object.assign(this, ch); this.v++; NET.send(0, { t: 'mst', s: this.pack() }, true); this.react(prev); },
+  set(ch) { const prev = this.snap(); Object.assign(this, ch); this.syncSites(); this.v++; NET.send(0, { t: 'mst', s: this.pack() }, true); this.react(prev); },
+  // this round's two sites, from the plan in the match state
+  syncSites() {
+    const st = Array.isArray(this.st) ? this.st : [0, 1];
+    for (let k = 0; k < 2; k++) { const s = SITE_POOL[st[k]] || SITE_POOL[k]; SITES[k].name = s[0]; SITES[k].x = s[1]; SITES[k].z = s[2]; }
+  },
+  // where this round starts me (0 the attacker, 1 the defender), looking toward the nearer site
+  sndStart(k) {
+    const sp = Array.isArray(this.sp) ? this.sp : [1, 0], p = SND_STARTS[sp[k]] || SND_STARTS[k];
+    const t = Math.hypot(SITES[0].x - p[0], SITES[0].z - p[1]) <= Math.hypot(SITES[1].x - p[0], SITES[1].z - p[1]) ? SITES[0] : SITES[1];
+    return [p[0], p[1], openYaw(p[0], p[1], t.x, t.z)];
+  },
   // what changed, as seen by every player
   react(prev) {
     const ph = this.phase;
@@ -8027,8 +8073,7 @@ const MATCH = {
     let s;
     if (this.mode === 'zombie') s = this.lobbySpot();
     else if (this.mode === 'duel') { const i = Math.max(0, this.pids.indexOf(NET.id)); s = DUEL_SP[i % 2]; }
-    else if (this.amAtk()) s = SND_SP.atk[(this.round + 1) % 2];
-    else { const i = Math.max(0, this.pids.indexOf(NET.id)); s = SND_SP.def[i % 2]; }
+    else s = this.sndStart(this.amAtk() ? 0 : 1);
     if (fresh || this.mode === 'snd' || !PL.alive) {
       PL.reset(); this.toSpot(s);
       THR.reset(); KNIFE.reset(); EXEC.reset();
@@ -8052,7 +8097,8 @@ const MATCH = {
   onPlanted() {
     const b = this.bomb; if (!b) return;
     AU.pin(); AU.tone(1900, 1900, 0.09, 0.2, 'square', 0, [b.x, b.y + 0.3, b.z]);
-    HUD.banner('Bomb planted', this.amAtk() ? `Hold site ${SITES[b.s].n} for ${SND.bombT} seconds` : `Defuse it at site ${SITES[b.s].n}`, true);
+    const at = SITES[b.s] ? `${SITES[b.s].n} (${SITES[b.s].name})` : '';
+    HUD.banner('Bomb planted', this.amAtk() ? `Hold ${at} for ${SND.bombT} seconds` : `Defuse it at ${at}`, true);
     this.beepT = 0;
   },
   onRoundEnd(bomb) {
@@ -8092,7 +8138,8 @@ const MATCH = {
     if (!this.canStart()) return;
     const ros = NET.roster.slice().sort((a, b) => a.slot - b.slot), pids = ros.map(r => r.id), kills = {}, wins = {};
     for (const id of pids) { kills[id] = 0; wins[id] = 0; }
-    this.set({ pids, kills, wins, round: 1, atk: pids[0], rp: 'live', rWin: 0, rWhy: '', bomb: null, o: null, phase: 'count', countAt: NET.rt() + COUNT_T, liveAt: 0, roundAt: 0 });
+    this.set(Object.assign({ pids, kills, wins, round: 1, atk: pids[0], rp: 'live', rWin: 0, rWhy: '', bomb: null, o: null, phase: 'count', countAt: NET.rt() + COUNT_T, liveAt: 0, roundAt: 0 },
+      this.mode === 'snd' ? sndPlan(null) : { st: null, sp: null }));
   },
   hostTick() {
     if (!this.inRoom() || !NET.host || NET.st !== 'room') return;
@@ -8113,7 +8160,7 @@ const MATCH = {
       else if (this.rp === 'end' && rt >= this.rEnd) {
         const top = Math.max(...this.pids.map(id => this.wins[id] || 0));
         if (top >= SND.win || this.round >= SND.rounds) this.hostOver(this.pids.find(id => this.wins[id] === top) || 0, 'rounds');
-        else { const round = this.round + 1; this.set({ round, atk: this.pids[(round - 1) % this.pids.length], rp: 'live', bomb: null, rWin: 0, rWhy: '', phase: 'count', countAt: rt + COUNT_T }); }
+        else { const round = this.round + 1; this.set(Object.assign({ round, atk: this.pids[(round - 1) % this.pids.length], rp: 'live', bomb: null, rWin: 0, rWhy: '', phase: 'count', countAt: rt + COUNT_T }, sndPlan(this.st))); }
       }
     }
   },
@@ -8222,15 +8269,7 @@ const MATCH = {
       if (this.beepT <= 0) { this.beepT = clamp(left / SND.bombT, 0.08, 1) * 0.95; AU.tone(2000, 2000, 0.06, 0.16, 'square', 0, [b.x, b.y + 0.3, b.z]); }
     }
     PLANT.update(dt);
-  },
-  // is that other player in sight right now (for their red marker)
-  sees(r) {
-    if (!r || !r.seen || !r.alive) return false;
-    if (!this.pvpLive()) return true;
-    const cp = CAM.pos, dx = r.pos.x - cp[0], dz = r.pos.z - cp[2], d = Math.hypot(dx, dz);
-    if (d > 85 || (dx * CAM.fwd[0] + dz * CAM.fwd[2]) / (d || 1) < 0.2) return false;
-    return losClear(cp[0], cp[1], cp[2], r.pos.x, r.pos.y + 1.4, r.pos.z, F_SIGHT) || losClear(cp[0], cp[1], cp[2], r.pos.x, r.pos.y + 0.8, r.pos.z, F_SIGHT);
-  },
+  }
 };
 
 // the bomb: a dark case with hazard stripes, a little timer and a red light
@@ -8247,10 +8286,10 @@ MATCH.drawBomb = function (u) {
   const b = this.bomb; if (!b || this.mode !== 'snd' || !(this.rp === 'planted' || (this.rp === 'end' && this.rWhy !== 'boom')) || !WORLD.bombMesh) return;
   M4.trs(_bm, b.x, b.y, b.z, 0, b.s * 1.3 + 0.4, 0); gl.uniformMatrix4fv(u.uModel, false, _bm); drawMesh(WORLD.bombMesh);
 };
-// the sites glow on the ground; the planted bomb's light blinks
+// the sites glow on the ground (a hand above it, clear of paving laid on the sand); the planted bomb's light blinks
 MATCH.fx = function (B) {
   if (this.mode !== 'snd' || !this.inRoom() || this.phase === 'warm') return;
-  for (const st of SITES) { const y = navGround(st.x, st.z) + 0.05, s = SND.siteR, a = 0.55 + 0.15 * Math.sin(TIME * 3); B.quad(st.x - s, y, st.z - s, st.x + s, y, st.z - s, st.x + s, y, st.z + s, st.x - s, y, st.z + s, 1, 0.6, 0.15, a, 4); }
+  for (const st of SITES) { const y = navGround(st.x, st.z) + 0.1, s = SND.siteR, a = 0.55 + 0.15 * Math.sin(TIME * 3); B.quad(st.x - s, y, st.z - s, st.x + s, y, st.z - s, st.x + s, y, st.z + s, st.x - s, y, st.z + s, 1, 0.6, 0.15, a, 4); }
   const b = this.bomb;
   if (b && this.rp === 'planted' && this.beepT > clamp((b.at - NET.rt()) / SND.bombT, 0.08, 1) * 0.95 - 0.12) {
     const R = CAM.right, U = CAM.up, x = b.x, y = b.y + 0.24, z = b.z, s = 0.22;
@@ -8452,7 +8491,7 @@ const HUD = {
       if (this.last.countN !== n) { e.countN.textContent = String(n); e.countN.classList.remove('tick'); void e.countN.offsetWidth; e.countN.classList.add('tick'); this.last.countN = n; }
       e.count.style.setProperty('--mc', M.M().col);
       this.put('countMode', e.countMode, 'text', M.mode === 'snd' ? `Round ${M.round} of ${SND.rounds}` : M.M().name);
-      this.put('countRole', e.countRole, 'text', M.mode === 'snd' ? (M.amAtk() ? 'Plant the bomb at A or B' : 'Defend A and B') : M.mode === 'duel' ? `First to ${DUEL_GOAL} kills` : '');
+      this.put('countRole', e.countRole, 'text', M.mode === 'snd' ? `${M.amAtk() ? 'Plant the bomb at' : 'Defend'} A · ${SITES[0].name} ${M.amAtk() ? 'or' : 'and'} B · ${SITES[1].name}` : M.mode === 'duel' ? `First to ${DUEL_GOAL} kills` : '');
     } else this.last.countN = -1;
     const sc = room && M.isPvp() && (M.phase === 'count' || M.phase === 'live' || M.phase === 'over');
     this.put('scoreOn', e.score, 'class', sc ? 'on' : '');
@@ -8764,7 +8803,7 @@ const HUD = {
       c.font = `12px ${FONT}`; c.shadowColor = 'rgba(0,0,0,.9)'; c.shadowBlur = 4; c.fillText(sub || Math.round(d) + 'm', 0, 30);
       c.restore();
     };
-    for (let i = 0; i < SITES.length; i++) { const st = SITES[i]; if (b && b.s === i) continue; mark(st.x, navGround(st.x, st.z) + 2.6, st.z, st.n, '#ffb23d'); }
+    for (let i = 0; i < SITES.length; i++) { const st = SITES[i]; if (b && b.s === i) continue; mark(st.x, navGround(st.x, st.z) + 2.6, st.z, st.n, '#ffb23d', `${st.name} · ${Math.round(Math.hypot(st.x - P.pos.x, st.z - P.pos.z))}m`); }
     if (b) { const left = Math.max(0, b.at - NET.rt()); mark(b.x, b.y + 1.2, b.z, '!', Math.sin(TIME * 10) > 0 ? '#ff3b4e' : '#ffb23d', left.toFixed(1) + 's'); }
   },
   // planting or defusing: like a console's "press repeatedly" prompt; outer ring the five seconds, inner ring how fast you tap
@@ -8906,18 +8945,17 @@ const HUD = {
     if (G.state !== 'paused' && G.state !== 'shop') { if (NET.on) this.drawTeam(c); this.drawSlash(c); this.drawSites(c); this.drawMarkers(c); this.drawExec(c); this.drawAmmo(c); this.drawThrow(c); this.drawPlant(c); }
     this.drawMini();
   },
-  // teammates: a name tag over each (with health), or a pip at the edge of the screen pointing their way
+  // teammates: a name tag over each (with health), or a pip at the edge of the screen pointing their way.
+  // In a Duel or Search and Destroy (from the countdown on) the other player is an opponent: nothing gives away where they are
   drawTeam(c) {
+    if (MATCH.hidesFoe()) return;
     const k = clamp(this.H / 880, 0.85, 1.3), fA = Math.atan2(CAM.fwd[0], CAM.fwd[2]), R = Math.min(this.W, this.H) * 0.43;
-    const pvp = MATCH.pvpLive();
     for (const r of MP.remotes.values()) {
       if (!r.seen) continue;
       const col = MP.colOf(r.slot), d = Math.hypot(r.pos.x - CAM.pos[0], r.pos.z - CAM.pos[2]);
       if (G.spec && r.id === MP.spec && d < 6) continue; // the one we're watching, right in front of us
-      if (pvp && !MATCH.sees(r)) continue; // an opponent is only marked while you can see them
       const p = this.project(r.pos.x, r.pos.y + (r.alive ? 1.95 : 0.6), r.pos.z);
       const on = p && p[0] > 24 && p[0] < this.W - 24 && p[1] > 24 && p[1] < this.H - 24;
-      if (pvp && !on) continue;
       let x, y, rel = 0;
       if (on) { x = p[0]; y = p[1]; } else { const ang = Math.atan2(r.pos.x - CAM.pos[0], r.pos.z - CAM.pos[2]); rel = -wrapAngle(ang - fA); x = this.W / 2 + Math.sin(rel) * R; y = this.H / 2 - Math.cos(rel) * R; }
       const label = PNAME[r.slot] + (r.alive ? '' : r.resp > 0 ? ' · back in ' + r.resp + 's' : ' · down');
@@ -8965,10 +9003,9 @@ const HUD = {
       }
       const b = MATCH.bomb; if (b && MATCH.rp === 'planted') dot(b.x, b.z, 8, Math.sin(TIME * 12) > 0 ? '#ff3b4e' : '#ffd27a', 'rgba(40,0,6,.9)');
     }
-    // teammates: arrows in their colour (an opponent in red, only while seen or heard firing)
-    if (NET.on) for (const r of MP.remotes.values()) {
+    // teammates: arrows in their colour (never an opponent's)
+    if (NET.on && !MATCH.hidesFoe()) for (const r of MP.remotes.values()) {
       if (!r.seen) continue;
-      if (MATCH.pvpLive() && !MATCH.sees(r) && TIME - (r.shotT || -99) > 1.5) continue;
       m.save(); m.translate((r.pos.x - P.pos.x) * s, (r.pos.z - P.pos.z) * s); m.rotate(-r.yaw);
       m.fillStyle = r.alive ? MP.colOf(r.slot) : 'rgba(255,255,255,.45)'; m.strokeStyle = 'rgba(0,30,40,.85)'; m.lineWidth = 2.5;
       m.beginPath(); m.moveTo(0, -12); m.lineTo(8, 9); m.lineTo(0, 4); m.lineTo(-8, 9); m.closePath(); m.stroke(); m.fill();
@@ -10186,7 +10223,7 @@ function boot() {
 }
 function acesJS(x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0, 1); }
 FXSCR = ENV.fogCol.map(v => Math.pow(acesJS(v * ENV.exposure), 1 / 2.2));
-window.__ac = { Enemy, UI, G, PL, ENEMIES, DIR, NAV, WORLD, COLS, CAM, SET, startGame, KEYS, MOUSE, PRESSED, FX, NADES, PICKUPS, TUI, TOUCH, MATCH, PLANT, MODES, SITES, DUEL_SP, toMenu, pauseGame, resumeGame,
+window.__ac = { Enemy, UI, G, PL, ENEMIES, DIR, NAV, WORLD, COLS, CAM, SET, startGame, KEYS, MOUSE, PRESSED, FX, NADES, PICKUPS, TUI, TOUCH, MATCH, PLANT, MODES, SITES, DUEL_SP, SITE_POOL, SND_STARTS, sndPlan, navGround, toMenu, pauseGame, resumeGame,
   get TIME() { return TIME; },
   sim(n, dt = 1 / 60) { for (let i = 0; i < n; i++) { TIME += dt; simulate(dt); updateCamera(dt); VM.update(dt); HUD.update(dt); } },
   tp(x, y, z, yaw, pitch) { PL.pos.set(x, y, z); PL.vel.set(0, 0, 0); if (yaw !== undefined) PL.yaw = yaw; if (pitch !== undefined) PL.pitch = pitch; updateCamera(0.016); VM.update(0.016); },
